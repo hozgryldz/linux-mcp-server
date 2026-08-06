@@ -10,6 +10,7 @@ from linux_mcp_server.commands import get_command
 from linux_mcp_server.commands import get_command_group
 from linux_mcp_server.models import CpuInfo
 from linux_mcp_server.models import DiskUsage
+from linux_mcp_server.models import FilesystemInfo
 from linux_mcp_server.models import SystemInfo
 from linux_mcp_server.models import SystemMemory
 from linux_mcp_server.parsers import parse_cpu_info
@@ -123,21 +124,62 @@ async def get_disk_usage(
     Retrieves filesystem usage for all mounted volumes including size,
     used/available space, utilization percentage, and mount points.
     """
-    cmd = get_command("disk_usage")
+    group = get_command_group("disk_usage")
 
     try:
-        returncode, stdout, stderr = await cmd.run(host=host)
+        returncode, stdout, stderr = await group.commands["default"].run(host=host)
     except Exception as e:
         raise ToolError(f"Error gathering disk usage information: {str(e)}") from e
 
     if not is_successful_output(returncode, stdout):
-        raise ToolError(f"Unable to retrieve disk usage information: {stderr}")
+        try:
+            returncode, stdout, fallback_stderr = await group.commands["df"].run(host=host)
+        except Exception as e:
+            raise ToolError(f"Error gathering disk usage information: {str(e)}") from e
+
+        if not is_successful_output(returncode, stdout):
+            errors = "; ".join(error for error in (stderr, fallback_stderr) if error)
+            raise ToolError(f"Unable to retrieve disk usage information: {errors}")
+
+        try:
+            return _parse_df_disk_usage(stdout)
+        except ValueError as e:
+            raise ToolError(f"Error parsing disk usage information: {str(e)}") from e
 
     try:
         data = json.loads(stdout)
         return DiskUsage.model_validate(data)
     except (json.JSONDecodeError, ValueError) as e:
         raise ToolError(f"Error parsing disk usage information: {str(e)}") from e
+
+
+def _parse_df_disk_usage(stdout: str) -> DiskUsage:
+    """Parse portable ``df -P -T -h`` output into the findmnt-compatible model."""
+    lines = stdout.splitlines()
+    if len(lines) < 2:
+        raise ValueError("df output does not contain filesystem data")
+
+    filesystems: list[FilesystemInfo] = []
+    for line in lines[1:]:
+        fields = line.split(maxsplit=6)
+        if len(fields) != 7:
+            raise ValueError(f"unexpected df output line: {line}")
+        source, fstype, size, used, avail, use_percent, target = fields
+        filesystems.append(
+            FilesystemInfo.model_validate(
+                {
+                    "source": source,
+                    "fstype": fstype,
+                    "size": size,
+                    "used": used,
+                    "avail": avail,
+                    "use%": use_percent,
+                    "target": target,
+                }
+            )
+        )
+
+    return DiskUsage(filesystems=filesystems)
 
 
 @mcp.tool(

@@ -199,6 +199,73 @@ async def test_get_disk_usage_null_filesystem_fields(mcp_client, mock_execute):
     assert parsed["filesystems"][1]["size"] is None
 
 
+async def test_get_disk_usage_falls_back_to_df(mcp_client, mock_execute):
+    """Use portable df output when CentOS 7 findmnt lacks JSON support."""
+    df_output = """Filesystem Type Size Used Avail Use% Mounted on
+/dev/mapper/g0-v0 xfs 21G 15G 5.5G 73% /
+/dev/mapper/g0-v6 xfs 10G 1.4G 8.7G 14% /var/log
+"""
+    mock_execute.side_effect = [
+        (1, "", "findmnt: unrecognized option '--json'"),
+        (0, df_output, ""),
+    ]
+
+    result = await mcp_client.call_tool("get_disk_usage")
+
+    assert result.structured_content == {
+        "filesystems": [
+            {
+                "source": "/dev/mapper/g0-v0",
+                "fstype": "xfs",
+                "size": "21G",
+                "used": "15G",
+                "avail": "5.5G",
+                "use%": "73%",
+                "target": "/",
+            },
+            {
+                "source": "/dev/mapper/g0-v6",
+                "fstype": "xfs",
+                "size": "10G",
+                "used": "1.4G",
+                "avail": "8.7G",
+                "use%": "14%",
+                "target": "/var/log",
+            },
+        ]
+    }
+
+
+async def test_get_disk_usage_rejects_malformed_df_fallback(mcp_client, mock_execute):
+    mock_execute.side_effect = [
+        (1, "", "findmnt failed"),
+        (0, "Filesystem Type Size Used Avail Use% Mounted on\nmalformed", ""),
+    ]
+
+    with pytest.raises(exceptions.ToolError, match="Error parsing disk usage information"):
+        await mcp_client.call_tool("get_disk_usage")
+
+
+async def test_get_disk_usage_rejects_header_only_df_fallback(mcp_client, mock_execute):
+    mock_execute.side_effect = [
+        (1, "", "findmnt failed"),
+        (0, "Filesystem Type Size Used Avail Use% Mounted on", ""),
+    ]
+
+    with pytest.raises(exceptions.ToolError, match="df output does not contain filesystem data"):
+        await mcp_client.call_tool("get_disk_usage")
+
+
+async def test_get_disk_usage_df_fallback_exception(mcp_client, mock_execute):
+    mock_execute.side_effect = [
+        (1, "", "findmnt failed"),
+        RuntimeError("df execution failed"),
+    ]
+
+    with pytest.raises(exceptions.ToolError, match="Error gathering disk usage information"):
+        await mcp_client.call_tool("get_disk_usage")
+
+
 async def test_get_hardware_information_unexpected_exception(mcp_client, mock_execute):
     """Test get_hardware_information with unexpected exception from command execution."""
     # Mock cmd.run to raise an unexpected exception (not FileNotFoundError)

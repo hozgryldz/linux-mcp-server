@@ -189,6 +189,7 @@ COMMANDS: Mapping[str, CommandGroup] = MappingProxyType(
                 "default": CommandSpec(
                     args=("findmnt", "--df", "--json"),
                 ),
+                "df": CommandSpec(args=("df", "-P", "-T", "-h")),
             }
         ),
         "list_directories_size": CommandGroup(
