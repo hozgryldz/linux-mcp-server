@@ -182,6 +182,7 @@ COMMANDS: Mapping[str, CommandGroup] = MappingProxyType(
                         "--json",
                     )
                 ),
+                "pairs": CommandSpec(args=("lsblk", "-P", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL")),
             }
         ),
         "disk_usage": CommandGroup(

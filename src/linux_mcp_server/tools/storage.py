@@ -13,12 +13,14 @@ from pydantic.functional_validators import BeforeValidator
 from linux_mcp_server.audit import log_tool_call
 from linux_mcp_server.commands import CommandSpec
 from linux_mcp_server.commands import get_command
+from linux_mcp_server.commands import get_command_group
 from linux_mcp_server.config import CONFIG
 from linux_mcp_server.models import BlockDevices
 from linux_mcp_server.models import NodeEntry
 from linux_mcp_server.models import StorageNodes
 from linux_mcp_server.parsers import parse_directory_listing
 from linux_mcp_server.parsers import parse_file_listing
+from linux_mcp_server.parsers import parse_lsblk_pairs
 from linux_mcp_server.server import mcp
 from linux_mcp_server.utils import format_bytes
 from linux_mcp_server.utils import StrEnum
@@ -92,11 +94,14 @@ async def list_block_devices(
     Retrieves all block devices (disks, partitions, LVM volumes) with their
     name, size, type, mount point, and filesystem information.
     """
-    cmd = get_command("list_block_devices")
-    returncode, stdout, stderr = await cmd.run(host=host)
+    commands = get_command_group("list_block_devices").commands
+    returncode, stdout, stderr = await commands["default"].run(host=host)
 
     if not is_successful_output(returncode, stdout):
-        raise ToolError(f"Unable to list block devices. lsblk command may not be available. {returncode}: {stderr}")
+        returncode, stdout, stderr = await commands["pairs"].run(host=host)
+        if not is_successful_output(returncode, stdout):
+            raise ToolError(f"Unable to list block devices. lsblk command may not be available. {returncode}: {stderr}")
+        return parse_lsblk_pairs(stdout)
 
     return BlockDevices.model_validate_json(stdout)
 

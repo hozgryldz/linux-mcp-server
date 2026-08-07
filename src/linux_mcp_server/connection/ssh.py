@@ -346,6 +346,20 @@ async def get_remote_bin_path(
         stdout = result.stdout.decode() if isinstance(result.stdout, bytes) else result.stdout
         return stdout.strip()
 
+    # Non-interactive SSH sessions can have a restricted PATH which omits the
+    # standard administrator directories. Check only fixed, trusted paths.
+    for directory in ("/usr/local/sbin", "/usr/sbin", "/sbin"):
+        candidate = f"{directory}/{command}"
+        try:
+            result = await connection.run(shlex.join(["test", "-x", candidate]), timeout=timeout)
+        except asyncssh.Error as err:
+            raise ConnectionError(
+                f"Error when trying to locate command '{command}' on "
+                f"{connection.get_extra_info('username')}@{hostname}: {err}"
+            ) from err
+        if result.exit_status == 0:
+            return candidate
+
     raise FileNotFoundError(f"Unable to find command '{command}' on {connection.get_extra_info('username')}@{hostname}")
 
 
@@ -448,7 +462,13 @@ async def execute_with_fallback(
         ...     host="server.example.com"
         ... )
     """
-    returncode, stdout, stderr = await execute_command(args, host=host, encoding=encoding, **kwargs)
+    try:
+        returncode, stdout, stderr = await execute_command(args, host=host, encoding=encoding, **kwargs)
+    except FileNotFoundError:
+        if not fallback:
+            raise
+        logger.debug(f"Primary command was not found, trying fallback: {' '.join(fallback)}")
+        return await execute_command(fallback, host=host, encoding=encoding, **kwargs)
 
     # If primary command failed and we have a fallback, try it
     if returncode != 0 and fallback:

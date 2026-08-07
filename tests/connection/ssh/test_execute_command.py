@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from linux_mcp_server.connection.ssh import execute_command
+from linux_mcp_server.connection.ssh import execute_with_fallback
 from linux_mcp_server.connection.ssh import SSHConnectionManager
 from linux_mcp_server.execution_context import ExecutionContext
 from linux_mcp_server.execution_context import use_execution_context
@@ -125,3 +126,27 @@ async def test_remote_execution_with_ssh_key(mock_connection_manager):
 
     assert returncode == 0
     assert mock_connection_manager.execute_remote.call_count == 1
+
+
+async def test_execute_with_fallback_when_primary_is_missing(mocker):
+    execute = mocker.patch(
+        "linux_mcp_server.connection.ssh.execute_command",
+        autospec=True,
+        side_effect=[FileNotFoundError("ss"), (0, "netstat output", "")],
+    )
+
+    result = await execute_with_fallback(("ss", "-tunap"), fallback=("netstat", "-tunap"), host="host")
+
+    assert result == (0, "netstat output", "")
+    assert execute.call_count == 2
+
+
+async def test_execute_with_fallback_reraises_without_fallback(mocker):
+    mocker.patch(
+        "linux_mcp_server.connection.ssh.execute_command",
+        autospec=True,
+        side_effect=FileNotFoundError("ss"),
+    )
+
+    with pytest.raises(FileNotFoundError, match="ss"):
+        await execute_with_fallback(("ss", "-tunap"))

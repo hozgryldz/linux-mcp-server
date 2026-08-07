@@ -66,3 +66,34 @@ async def test_list_block_devices_remote_execution(mock_execute_with_fallback, m
     mock_execute_with_fallback.assert_called_once()
     call_kwargs = mock_execute_with_fallback.call_args[1]
     assert call_kwargs["host"] == "remote.host.com"
+
+
+async def test_list_block_devices_falls_back_to_pairs(mock_execute_with_fallback, mcp_client):
+    mock_execute_with_fallback.side_effect = [
+        (1, "", "lsblk: unrecognized option '--json'"),
+        (
+            0,
+            'NAME="sda" SIZE="100G" TYPE="disk" MOUNTPOINT="" FSTYPE="" MODEL="Virtual Disk"\n'
+            'NAME="sda1" SIZE="100G" TYPE="part" MOUNTPOINT="/" FSTYPE="xfs" MODEL=""\n',
+            "",
+        ),
+    ]
+
+    result = await mcp_client.call_tool("list_block_devices", {"host": "centos7.example.com"})
+    devices = result.structured_content["blockdevices"]
+
+    assert devices[0]["name"] == "sda"
+    assert devices[0]["model"] == "Virtual Disk"
+    assert devices[1]["mountpoint"] == "/"
+    assert devices[1]["fstype"] == "xfs"
+    assert mock_execute_with_fallback.call_count == 2
+
+
+async def test_list_block_devices_pairs_fallback_failure(mock_execute_with_fallback, mcp_client):
+    mock_execute_with_fallback.side_effect = [
+        (1, "", "unsupported json"),
+        (1, "", "lsblk failed"),
+    ]
+
+    with pytest.raises(ToolError, match="lsblk failed"):
+        await mcp_client.call_tool("list_block_devices", {})

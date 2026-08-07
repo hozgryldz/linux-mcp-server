@@ -4,8 +4,12 @@ This module provides functions to parse raw command output into
 structured data that can be used by formatters.
 """
 
+import shlex
+
 from pathlib import Path
 
+from linux_mcp_server.models import BlockDevice
+from linux_mcp_server.models import BlockDevices
 from linux_mcp_server.models import CpuInfo
 from linux_mcp_server.models import ListeningPort
 from linux_mcp_server.models import MemoryInfo
@@ -16,6 +20,23 @@ from linux_mcp_server.models import ProcessInfo
 from linux_mcp_server.models import SwapInfo
 from linux_mcp_server.models import SystemInfo
 from linux_mcp_server.models import SystemMemory
+
+
+def parse_lsblk_pairs(stdout: str) -> BlockDevices:
+    """Parse the POSIX-compatible ``lsblk -P`` key/value output."""
+    devices: list[BlockDevice] = []
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        values: dict[str, str | None] = {}
+        for item in shlex.split(line):
+            if "=" not in item:
+                continue
+            key, value = item.split("=", 1)
+            values[key.lower()] = value or None
+        if all(values.get(field) for field in ("name", "size", "type")):
+            devices.append(BlockDevice.model_validate(values))
+    return BlockDevices.model_validate({"blockdevices": devices})
 
 
 def parse_ss_connections(stdout: str) -> list[NetworkConnection]:

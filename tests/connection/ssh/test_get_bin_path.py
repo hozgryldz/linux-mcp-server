@@ -23,7 +23,35 @@ async def test_get_remote_bin_path_error(mocker):
 async def test_get_remote_bin_not_found(mocker):
     connection = mocker.Mock(asyncssh.SSHClientConnection)
     connection.get_extra_info.return_value = "testuser"
-    connection.run = mocker.AsyncMock(return_value=mocker.Mock(exit_status=0, stdout="", stderr=""))
+    connection.run = mocker.AsyncMock(return_value=mocker.Mock(exit_status=1, stdout="", stderr=""))
 
     with pytest.raises(FileNotFoundError, match="Unable to find command"):
         await get_remote_bin_path("ls", "host", connection)
+
+
+async def test_get_remote_bin_path_finds_command_in_sbin(mocker):
+    connection = mocker.Mock(asyncssh.SSHClientConnection)
+    connection.get_extra_info.return_value = "testuser"
+    connection.run = mocker.AsyncMock(
+        side_effect=[
+            mocker.Mock(exit_status=1, stdout="", stderr=""),
+            mocker.Mock(exit_status=1, stdout="", stderr=""),
+            mocker.Mock(exit_status=0, stdout="", stderr=""),
+        ]
+    )
+
+    assert await get_remote_bin_path("ip", "host", connection) == "/usr/sbin/ip"
+
+
+async def test_get_remote_bin_path_sbin_check_error(mocker):
+    connection = mocker.Mock(asyncssh.SSHClientConnection)
+    connection.get_extra_info.return_value = "testuser"
+    connection.run = mocker.AsyncMock(
+        side_effect=[
+            mocker.Mock(exit_status=1, stdout="", stderr=""),
+            asyncssh.Error(1, "Raised during sbin check"),
+        ]
+    )
+
+    with pytest.raises(ConnectionError, match="Raised during sbin check"):
+        await get_remote_bin_path("ip", "host", connection)
